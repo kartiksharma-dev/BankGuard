@@ -130,7 +130,7 @@ def test_create_alert_for_existing_transaction(
         )
 
 
-def test_create_alert_for_missing_transaction_returns_404(client):
+def test_create_alert_for_missing_transaction_returns_404(client, test_db):
     """Creating an alert for a nonexistent transaction returns HTTP 404."""
     response = client.post(
         "/api/v1/alerts",
@@ -264,7 +264,7 @@ def test_get_alert_by_id(client, persisted_transaction):
     )
 
 
-def test_get_missing_alert_returns_404(client):
+def test_get_missing_alert_returns_404(client, test_db):
     """Requesting a nonexistent alert returns HTTP 404."""
     response = client.get("/api/v1/alerts/999999")
 

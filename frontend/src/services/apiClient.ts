@@ -1,6 +1,9 @@
 import {
   AlertCreatePayload,
   AlertItem,
+  CustomerRiskListParams,
+  CustomerRiskListResponse,
+  CustomerRiskProfileDetail,
   DashboardChartsData,
   DashboardStats,
   HealthResponse,
@@ -271,6 +274,41 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
+  },
+
+  // Customers (Phase 10)
+  async getCustomers(params?: CustomerRiskListParams): Promise<CustomerRiskListResponse> {
+    const query = new URLSearchParams();
+    const trimmedSearch = params?.search?.trim();
+    if (trimmedSearch) query.set('search', trimmedSearch);
+    if (params?.risk_level) query.set('risk_level', params.risk_level);
+    if (params?.evidence_quality) query.set('evidence_quality', params.evidence_quality);
+    if (params?.data_sufficiency) query.set('data_sufficiency', params.data_sufficiency);
+    if (params?.confirmed_fraud_only !== undefined) {
+      query.set('confirmed_fraud_only', String(params.confirmed_fraud_only));
+    }
+    if (params?.open_alerts_only !== undefined) {
+      query.set('open_alerts_only', String(params.open_alerts_only));
+    }
+    if (params?.sort_by) query.set('sort_by', params.sort_by);
+    if (params?.sort_dir) query.set('sort_dir', params.sort_dir);
+    if (params?.limit !== undefined) query.set('limit', String(params.limit));
+    if (params?.offset !== undefined) query.set('offset', String(params.offset));
+
+    const queryString = query.toString();
+    const endpoint = `/api/v1/customers${queryString ? `?${queryString}` : ''}`;
+    return request<CustomerRiskListResponse>(endpoint);
+  },
+
+  async getCustomerProfile(
+    customerId: string,
+    transactionLimit: number = 25
+  ): Promise<CustomerRiskProfileDetail> {
+    const query = new URLSearchParams();
+    query.set('transaction_limit', String(transactionLimit));
+    return request<CustomerRiskProfileDetail>(
+      `/api/v1/customers/${encodeURIComponent(customerId)}?${query.toString()}`
+    );
   },
 
   // Simulation Stream Management (Phase 8)

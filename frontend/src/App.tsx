@@ -5,6 +5,8 @@ import { DashboardOverview } from './pages/DashboardOverview';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { InvestigationsPage } from './pages/InvestigationsPage';
+import { CustomersPage } from './pages/CustomersPage';
+import { CustomerProfilePage } from './pages/CustomerProfilePage';
 import { RealtimeProvider } from './context/RealtimeContext';
 
 export const App: React.FC = () => {
@@ -36,6 +38,11 @@ export const App: React.FC = () => {
             <Route path="transactions" element={<TransactionsPage key={`tx-${refreshKey}`} />} />
             <Route path="alerts" element={<AlertsPage key={`alert-${refreshKey}`} />} />
             <Route path="investigations" element={<InvestigationsPage key={`inv-${refreshKey}`} />} />
+            <Route path="customers" element={<CustomersPage key={`cust-${refreshKey}`} />} />
+            <Route
+              path="customers/:customerId"
+              element={<CustomerProfilePage key={`cust-detail-${refreshKey}`} />}
+            />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

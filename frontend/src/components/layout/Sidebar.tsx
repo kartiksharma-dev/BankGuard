@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   AlertOctagon,
   FileSearch,
+  Users,
   Database,
 } from 'lucide-react';
 
@@ -38,6 +39,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       to: '/investigations',
       label: 'Investigations',
       icon: <FileSearch className="w-4 h-4" />,
+    },
+    {
+      to: '/customers',
+      label: 'Customers',
+      icon: <Users className="w-4 h-4" />,
     },
   ];
 

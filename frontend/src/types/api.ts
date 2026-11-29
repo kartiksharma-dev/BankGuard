@@ -204,3 +204,205 @@ export interface SimulationStartPayload {
   rate_per_second?: number;
   scenario?: string;
 }
+
+// Phase 10: Customer Risk Profile Types
+export type CustomerRiskLevel =
+  | 'HIGH'
+  | 'MEDIUM'
+  | 'INCOMPLETE_EVIDENCE'
+  | 'LOW'
+  | 'UNKNOWN';
+
+export type DataSufficiencyLevel =
+  | 'NO_HISTORY'
+  | 'SINGLE_TRANSACTION'
+  | 'LIMITED_HISTORY'
+  | 'MULTI_TRANSACTION_HISTORY';
+
+export type EvidenceQualityLevel =
+  | 'NO_EVIDENCE'
+  | 'VERIFIED_OUTCOME'
+  | 'UNREVIEWED_ALERTS'
+  | 'CONFLICTING_OR_INCOMPLETE'
+  | 'NO_ALERTS_OBSERVED';
+
+export type InvestigationOutcomeConfidence =
+  | 'VERIFIED'
+  | 'MIXED'
+  | 'PENDING'
+  | 'NONE';
+
+export type ProfileConfidenceLevel = 'MEDIUM' | 'LOW' | 'NONE';
+
+export type RiskFactorCategory =
+  | 'CONFIRMED_FRAUD'
+  | 'UNRESOLVED_SUSPICION'
+  | 'INCOMPLETE_EVIDENCE'
+  | 'MITIGATING'
+  | 'CONTEXTUAL'
+  | 'LIMITATION';
+
+export type CustomerSortField =
+  | 'priority'
+  | 'total_transactions'
+  | 'total_amount'
+  | 'fraud_prediction_count'
+  | 'last_transaction_at';
+
+export type SortDirection = 'asc' | 'desc';
+
+export interface CustomerRiskFactor {
+  code: string;
+  category: RiskFactorCategory;
+  label: string;
+  detail: string;
+}
+
+export interface CustomerTransactionSummary {
+  total_transactions: number;
+  total_amount: number;
+  average_amount: number;
+  min_amount: number | null;
+  max_amount: number | null;
+  max_to_avg_ratio: number | null;
+  first_transaction_at: string | null;
+  last_transaction_at: string | null;
+  recent_24h_count: number;
+  recent_7d_count: number;
+}
+
+export interface CustomerInvestigationSummary {
+  confirmed_fraud_count: number;
+  legitimate_cleared_count: number;
+  active_investigations_count: number;
+  legacy_closed_count: number;
+  latest_confirmed_fraud_at: string | null;
+  latest_confirmed_fraud_resolved_at: string | null;
+  transactions_after_latest_confirmed_fraud: number;
+  legitimate_clearances_after_latest_confirmed_fraud: number;
+}
+
+export interface CustomerAlertSummary {
+  total_alerts: number;
+  open_alerts_count: number;
+  resolved_alerts_count: number;
+  dismissed_alerts_count: number;
+  ml_detected_alerts: number;
+  high_behavioral_alerts: number;
+  manual_alerts: number;
+}
+
+export interface CustomerIncompleteEvidenceSummary {
+  legacy_closed_count: number;
+  unalerted_ml_flag_count: number;
+  orphan_alert_disposition_count: number;
+  premature_outcome_metadata_count: number;
+}
+
+export interface CustomerMLHistory {
+  total_ml_flagged_transactions: number;
+  cleared_ml_flagged_transactions: number;
+  uncleared_ml_flagged_transactions: number;
+  ml_flag_rate: number;
+  probability_available: boolean;
+}
+
+export interface CustomerBehavioralIndicators {
+  distinct_devices: number;
+  primary_device: string | null;
+  device_switch_count: number;
+  distinct_locations: number;
+  primary_location: string | null;
+  location_switch_count: number;
+  rapid_burst_count: number;
+}
+
+export interface CustomerCategoryBreakdown {
+  category: string;
+  transaction_count: number;
+  total_amount: number;
+  fraud_prediction_count: number;
+}
+
+export interface CustomerPaymentMethodBreakdown {
+  payment_method: string;
+  transaction_count: number;
+  total_amount: number;
+}
+
+export interface CustomerTransactionItem {
+  transaction_id: string;
+  amount: number;
+  merchant_category: string;
+  device_id: string;
+  location: string;
+  timestamp: string;
+  payment_method: string;
+  transaction_type: string;
+  fraud_prediction: number;
+  created_at: string;
+  alerts: AlertItem[];
+}
+
+export interface CustomerInvestigationItem {
+  investigation_id: number;
+  alert_id: number;
+  transaction_id: string;
+  alert_type: string;
+  alert_status: string;
+  assigned_to: string | null;
+  status: InvestigationStatusRead;
+  outcome: InvestigationOutcome | null;
+  notes_count: number;
+  findings: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomerRiskSummary {
+  customer_id: string;
+  created_at: string;
+  risk_level: CustomerRiskLevel;
+  assessment_summary: string;
+  data_sufficiency: DataSufficiencyLevel;
+  evidence_quality: EvidenceQualityLevel;
+  investigation_outcome_confidence: InvestigationOutcomeConfidence;
+  profile_confidence: ProfileConfidenceLevel;
+  profile_confidence_note: string;
+  calibration_status: string;
+  transaction_summary: CustomerTransactionSummary;
+  investigation_summary: CustomerInvestigationSummary;
+  alert_summary: CustomerAlertSummary;
+  incomplete_evidence_summary: CustomerIncompleteEvidenceSummary;
+  ml_history: CustomerMLHistory;
+  behavioral_indicators: CustomerBehavioralIndicators;
+  risk_factors: CustomerRiskFactor[];
+}
+
+export interface CustomerRiskProfileDetail extends CustomerRiskSummary {
+  top_categories: CustomerCategoryBreakdown[];
+  top_payment_methods: CustomerPaymentMethodBreakdown[];
+  recent_transactions: CustomerTransactionItem[];
+  alerts: AlertItem[];
+  investigations: CustomerInvestigationItem[];
+}
+
+export interface CustomerRiskListResponse {
+  items: CustomerRiskSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface CustomerRiskListParams {
+  search?: string;
+  risk_level?: CustomerRiskLevel;
+  evidence_quality?: EvidenceQualityLevel;
+  data_sufficiency?: DataSufficiencyLevel;
+  confirmed_fraud_only?: boolean;
+  open_alerts_only?: boolean;
+  sort_by?: CustomerSortField;
+  sort_dir?: SortDirection;
+  limit?: number;
+  offset?: number;
+}

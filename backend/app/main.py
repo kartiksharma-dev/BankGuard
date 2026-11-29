@@ -11,6 +11,7 @@ from backend.app.api.simulator import router as simulator_router
 from backend.app.services.mlflow_manager import ensure_mlflow_running
 from simulator.model_scoring import load_production_model
 from backend.app.api.alerts import router as alerts_router
+from backend.app.api.customers import router as customers_router
 from backend.app.api.investigations import router as investigations_router
 from backend.app.api.dashboard import router as dashboard_router
 from backend.app.api.websocket import router as websocket_router
@@ -73,6 +74,7 @@ app.include_router(simulator_router)
 app.include_router(transactions_router)
 app.include_router(alerts_router)
 app.include_router(investigations_router)
+app.include_router(customers_router)
 app.include_router(dashboard_router)
 app.include_router(websocket_router)
 
