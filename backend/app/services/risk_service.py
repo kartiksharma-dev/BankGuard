@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.db.session import SessionLocal
@@ -18,6 +19,47 @@ from simulator.schemas import Transaction
 logger = logging.getLogger(__name__)
 
 
+class DuplicateTransactionError(ValueError):
+    """Raised when a transaction with the same primary key already exists."""
+
+
+class DatabaseConstraintError(RuntimeError):
+    """Raised when a non-duplicate database constraint or integrity error occurs."""
+
+
+def _ensure_customer_exists(db: Session, customer_id: str) -> Customer:
+    """
+    Ensure the customer row exists before inserting dependent transactions.
+
+    Uses a dedicated SQLAlchemy savepoint (begin_nested) only when the session
+    contains no unrelated pending writes, preventing partial flush side effects
+    or silent misattribution of genuine Customer constraint errors.
+    """
+    existing_customer = db.get(Customer, customer_id)
+    if existing_customer is not None:
+        return existing_customer
+
+    if db.new or db.dirty or db.deleted:
+        raise DatabaseConstraintError(
+            "Customer upsert requires a clean SQLAlchemy session without pending writes."
+        )
+
+    try:
+        with db.begin_nested():
+            customer = Customer(customer_id=customer_id)
+            db.add(customer)
+            db.flush()
+        return customer
+    except IntegrityError as exc:
+        # Nested savepoint has already rolled back cleanly while preserving the outer transaction.
+        concurrent_customer = db.get(Customer, customer_id, populate_existing=True)
+        if concurrent_customer is not None:
+            return concurrent_customer
+        raise DatabaseConstraintError(
+            f"Customer '{customer_id}' could not be saved because of a database constraint."
+        ) from exc
+
+
 def score_submitted_transaction(
     transaction: Transaction,
     behavioral_features: dict[str, Any] | None = None,
@@ -28,9 +70,9 @@ def score_submitted_transaction(
     automatically generate fraud alerts if the transaction meets ML fraud
     or high behavioral risk criteria.
 
-    Duplicate transaction IDs are rejected before model inference.
-    Duplicate alerts of the same type for the same transaction are prevented.
-    Database changes across customer, transaction, and alerts are committed atomically.
+    Duplicate transaction IDs raise DuplicateTransactionError (a ValueError subclass).
+    Unrelated IntegrityError failures raise DatabaseConstraintError rather than
+    being misclassified as duplicates.
     """
     if behavioral_features is None:
         behavioral_features = {
@@ -47,7 +89,7 @@ def score_submitted_transaction(
         )
 
         if existing_transaction is not None:
-            raise ValueError(
+            raise DuplicateTransactionError(
                 f"Transaction '{transaction.transaction_id}' already exists."
             )
 
@@ -65,15 +107,8 @@ def score_submitted_transaction(
         created_alerts: list[dict[str, Any]] = []
 
         try:
-            # 1. Upsert customer record if not already present.
-            customer = db.get(Customer, transaction.customer_id)
-
-            if customer is None:
-                customer = Customer(
-                    customer_id=transaction.customer_id,
-                )
-                db.add(customer)
-                db.flush()
+            # 1. Upsert customer record safely inside an isolated savepoint before adding TX/Alerts.
+            _ensure_customer_exists(db, transaction.customer_id)
 
             # 2. Persist the scored transaction.
             saved_transaction = TransactionModel(
@@ -142,9 +177,30 @@ def score_submitted_transaction(
             # 4. Atomic PostgreSQL Commit
             db.commit()
 
+        except DatabaseConstraintError:
+            db.rollback()
+            raise
+
         except IntegrityError as exc:
             db.rollback()
-            raise ValueError(
+            try:
+                confirmed_duplicate = (
+                    db.get(
+                        TransactionModel,
+                        transaction.transaction_id,
+                        populate_existing=True,
+                    )
+                    is not None
+                )
+            except SQLAlchemyError:
+                confirmed_duplicate = False
+
+            if confirmed_duplicate:
+                raise DuplicateTransactionError(
+                    f"Transaction '{transaction.transaction_id}' already exists."
+                ) from exc
+
+            raise DatabaseConstraintError(
                 f"Transaction '{transaction.transaction_id}' "
                 "could not be saved because of a database constraint."
             ) from exc

@@ -345,3 +345,203 @@ def test_transaction_query_validation():
     )
 
     assert invalid_prediction_response.status_code == 422
+
+
+def test_commit_window_duplicate_transaction_raises_duplicate_and_409(
+    test_db,
+    sample_transaction,
+    monkeypatch,
+):
+    """Commit-window Transaction PK IntegrityError with persisted PK raises DuplicateTransactionError (409)."""
+    from sqlalchemy.exc import IntegrityError
+    from backend.app.services.risk_service import (
+        DuplicateTransactionError,
+        score_submitted_transaction,
+    )
+
+    mock_model_predictions(monkeypatch, fraud_prediction=0)
+
+    # Seed the row as if a concurrent writer committed between pre-check and flush
+    with test_db() as db:
+        db.add(Customer(customer_id=sample_transaction.customer_id))
+        db.add(
+            TransactionModel(
+                transaction_id=sample_transaction.transaction_id,
+                customer_id=sample_transaction.customer_id,
+                amount=sample_transaction.amount,
+                merchant_category=sample_transaction.merchant_category,
+                device_id=sample_transaction.device_id,
+                location=sample_transaction.location,
+                timestamp=sample_transaction.timestamp,
+                payment_method=sample_transaction.payment_method,
+                transaction_type=sample_transaction.transaction_type,
+                oldbalance_org=sample_transaction.oldbalance_org,
+                newbalance_orig=sample_transaction.newbalance_orig,
+                oldbalance_dest=sample_transaction.oldbalance_dest,
+                newbalance_dest=sample_transaction.newbalance_dest,
+                step=sample_transaction.step,
+                fraud_prediction=0,
+            )
+        )
+        db.commit()
+
+    # Bypass initial db.get pre-check on TransactionModel to simulate commit-time PK collision
+    orig_get = test_db.class_.get
+
+    def get_skip_precheck(self, entity, ident, **kwargs):
+        if entity is TransactionModel and not kwargs.get("populate_existing"):
+            return None
+        return orig_get(self, entity, ident, **kwargs)
+
+    monkeypatch.setattr(test_db.class_, "get", get_skip_precheck)
+
+    with pytest.raises(DuplicateTransactionError, match="already exists"):
+        score_submitted_transaction(sample_transaction)
+
+    client = TestClient(app)
+    resp = client.post("/api/v1/risk/score", json=sample_transaction.model_dump(mode="json"))
+    assert resp.status_code == 409
+
+
+def test_concurrent_customer_upsert_recovers_via_savepoint(
+    test_db,
+    sample_transaction,
+    monkeypatch,
+):
+    """Concurrent Customer PK race rolls back only the nested savepoint and completes TX commit."""
+    from sqlalchemy import event
+    from backend.app.services.risk_service import score_submitted_transaction
+
+    mock_model_predictions(monkeypatch, fraud_prediction=1)
+
+    sql_statements: list[str] = []
+    engine = test_db.kw["bind"]
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def record_sql(_conn, _cursor, statement, _params, _context, _executemany):
+        sql_statements.append(statement.upper())
+
+    # Simulate another session inserting Customer right after initial db.get(Customer) returns None
+    orig_get = test_db.class_.get
+    race_injected = {"done": False}
+
+    def simulated_customer_race_get(self, entity, ident, **kwargs):
+        if (
+            entity is Customer
+            and not kwargs.get("populate_existing")
+            and not race_injected["done"]
+        ):
+            race_injected["done"] = True
+            with test_db() as concurrent_db:
+                concurrent_db.add(Customer(customer_id=ident))
+                concurrent_db.commit()
+            return None
+        return orig_get(self, entity, ident, **kwargs)
+
+    monkeypatch.setattr(test_db.class_, "get", simulated_customer_race_get)
+
+    try:
+        result = score_submitted_transaction(sample_transaction)
+    finally:
+        event.remove(engine, "before_cursor_execute", record_sql)
+
+    assert result["transaction_id"] == sample_transaction.transaction_id
+    assert result["alert"] is not None
+    assert any("SAVEPOINT" in stmt for stmt in sql_statements)
+    assert any("ROLLBACK TO SAVEPOINT" in stmt for stmt in sql_statements)
+
+    with test_db() as db:
+        assert db.get(Customer, sample_transaction.customer_id) is not None
+        assert db.get(TransactionModel, sample_transaction.transaction_id) is not None
+
+
+def test_ensure_customer_exists_rejects_dirty_session_state(test_db):
+    """_ensure_customer_exists refuses savepoint entry if unrelated pending writes exist."""
+    from backend.app.services.risk_service import (
+        DatabaseConstraintError,
+        _ensure_customer_exists,
+    )
+
+    with test_db() as db:
+        unrelated = Customer(customer_id="UNRELATED-PENDING")
+        db.add(unrelated)
+        with pytest.raises(DatabaseConstraintError, match="clean SQLAlchemy session"):
+            _ensure_customer_exists(db, "NEW-CUST-1")
+        db.rollback()
+
+
+def test_real_customer_constraint_error_raises_database_constraint_and_500(
+    test_db,
+    sample_transaction,
+    monkeypatch,
+):
+    """A genuine Customer constraint error must raise DatabaseConstraintError (never treated as duplicate)."""
+    from sqlalchemy.exc import IntegrityError
+    from backend.app.services.risk_service import (
+        DatabaseConstraintError,
+        DuplicateTransactionError,
+        score_submitted_transaction,
+    )
+
+    mock_model_predictions(monkeypatch, fraud_prediction=0)
+
+    orig_flush = test_db.class_.flush
+
+    def failing_customer_flush(self, objects=None):
+        if any(isinstance(obj, Customer) for obj in self.new):
+            raise IntegrityError("INSERT INTO customers ...", {}, Exception("constraint failed"))
+        return orig_flush(self, objects=objects)
+
+    monkeypatch.setattr(test_db.class_, "flush", failing_customer_flush)
+
+    with pytest.raises(DatabaseConstraintError) as exc_info:
+        score_submitted_transaction(sample_transaction)
+
+    assert not isinstance(exc_info.value, DuplicateTransactionError)
+    assert not isinstance(exc_info.value, ValueError)
+
+    client = TestClient(app)
+    resp = client.post("/api/v1/risk/score", json=sample_transaction.model_dump(mode="json"))
+    assert resp.status_code == 500
+
+    with test_db() as db:
+        assert db.get(Customer, sample_transaction.customer_id) is None
+        assert db.get(TransactionModel, sample_transaction.transaction_id) is None
+
+
+def test_non_duplicate_transaction_integrity_error_raises_database_constraint_and_500(
+    test_db,
+    sample_transaction,
+    monkeypatch,
+):
+    """Non-duplicate IntegrityError on Transaction flush must raise DatabaseConstraintError and 500."""
+    from sqlalchemy.exc import IntegrityError
+    from backend.app.services.risk_service import (
+        DatabaseConstraintError,
+        DuplicateTransactionError,
+        score_submitted_transaction,
+    )
+
+    mock_model_predictions(monkeypatch, fraud_prediction=0)
+
+    orig_flush = test_db.class_.flush
+
+    def failing_tx_flush(self, objects=None):
+        if any(isinstance(obj, TransactionModel) for obj in self.new):
+            raise IntegrityError("INSERT INTO transactions ...", {}, Exception("NOT NULL constraint failed"))
+        return orig_flush(self, objects=objects)
+
+    monkeypatch.setattr(test_db.class_, "flush", failing_tx_flush)
+
+    with pytest.raises(DatabaseConstraintError) as exc_info:
+        score_submitted_transaction(sample_transaction)
+
+    assert not isinstance(exc_info.value, DuplicateTransactionError)
+    assert not isinstance(exc_info.value, ValueError)
+
+    client = TestClient(app)
+    resp = client.post("/api/v1/risk/score", json=sample_transaction.model_dump(mode="json"))
+    assert resp.status_code == 500
+
+    with test_db() as db:
+        assert db.get(TransactionModel, sample_transaction.transaction_id) is None
